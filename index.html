@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Journey Dynamic Data Test</title>
+</head>
+<body>
+
+  <h1>Journey Dynamic Data Test</h1>
+  <p><code>branch.init()</code> runs on page load. Use one button at a time.</p>
+
+  <button onclick="runBaseTest()">Run Base Test</button>
+  <p>Immediate: setBranchViewData → closeJourney → track pageview. (Unreliable — included for comparison.)</p>
+
+  <button onclick="runTimeoutTest()">Run Timeout Test</button>
+  <p>Timed sequence with explicit waits. (Works but brittle.)</p>
+
+  <button onclick="runListenerTest()">Run Listener Test (Recommended)</button>
+  <p>Uses didCloseJourney + setTimeout(0) to yield the event loop before re-triggering.</p>
+
+  <pre id="log" style="background:#f4f4f4;padding:12px;font-size:13px;max-height:400px;overflow:auto;"></pre>
+
+  <script>
+    // ─── Logging ────────────────────────────────────────────────────────────────
+    function log(msg, data) {
+      var el = document.getElementById('log');
+      var ts = new Date().toISOString();
+      var line = '[' + ts + '] ' + msg;
+      if (data !== undefined) line += '\n' + JSON.stringify(data, null, 2);
+      el.textContent += line + '\n\n';
+      el.scrollTop = el.scrollHeight;
+      console.log(msg, data || '');
+    }
+
+    // ─── Branch init ────────────────────────────────────────────────────────────
+    (function(b, r, a, n, c, h, _, s, d, k) {
+      if (!b[n] || !b[n]._q) {
+        for (; s < _.length;) c(h, _[s++]);
+        d = r.createElement(a);
+        d.async = 1;
+        d.src = 'https://cdn.branch.io/branch-latest.min.js';
+        k = r.getElementsByTagName(a)[0];
+        k.parentNode.insertBefore(d, k);
+        b[n] = h;
+      }
+    })(window, document, 'script', 'branch', function(b, r) {
+      b[r] = function() { b._q.push([r, arguments]); };
+    }, { _q: [], _v: 1 },
+    'addListener removeListener setBranchViewData closeJourney init track'.split(' '), 0);
+
+    var BRANCH_KEY = 'key_live_ph9wBSokhA1crNUJJj2o2lonDykzee91'; // ← your key here
+
+    var defaultPayload = {
+      '$deeplink_path': 'home',
+      'product_name': 'Default Product',
+      '$journeys_button_get_has_app': 'Open App',
+      '$journeys_button_get_no_app': 'Get'
+    };
+
+    var updatedPayload = {
+      '$deeplink_path': 'product/456',
+      'product_name': 'Updated Product',
+      '$journeys_button_get_has_app': 'View Product',
+      '$journeys_button_get_no_app': 'Get App'
+    };
+
+    branch.setBranchViewData({ data: defaultPayload });
+
+    branch.init(BRANCH_KEY, function(err, data) {
+      if (err) { log('branch.init error', err); return; }
+      log('branch.init complete', data);
+    });
+
+    // ─── Listener management ─────────────────────────────────────────────────────
+    // Branch's addListener stacks — track whether our listener is already registered
+    // so we never double-register it across button clicks.
+    var closeListenerActive = false;
+
+    function ensureCloseListener(onClose) {
+      // Always remove first to avoid stacking, then re-add with the new callback.
+      branch.removeListener(handleDidCloseJourney);
+      currentCloseCallback = onClose;
+      branch.addListener('didCloseJourney', handleDidCloseJourney);
+    }
+
+    var currentCloseCallback = null;
+
+    function handleDidCloseJourney(event) {
+      log('didCloseJourney fired', event);
+      // Remove the listener immediately so it doesn't stack on future calls
+      branch.removeListener(handleDidCloseJourney);
+      if (typeof currentCloseCallback === 'function') {
+        currentCloseCallback();
+        currentCloseCallback = null;
+      }
+    }
+
+    // ─── Test 1: Base (unreliable — for reference) ───────────────────────────────
+    function runBaseTest() {
+      log('--- Base Test ---');
+      branch.setBranchViewData({ data: updatedPayload });
+      log('setBranchViewData called');
+      branch.closeJourney(function(err) {
+        log('closeJourney callback', { err: err || '' });
+      });
+      branch.track('pageview');
+      log('track pageview called immediately');
+    }
+
+    // ─── Test 2: Timeout (works but brittle) ─────────────────────────────────────
+    function runTimeoutTest() {
+      log('--- Timeout Test ---');
+      branch.closeJourney(function(err) {
+        log('closeJourney callback', { err: err || '' });
+        setTimeout(function() {
+          branch.setBranchViewData({ data: updatedPayload });
+          log('setBranchViewData called after 300ms');
+          setTimeout(function() {
+            branch.track('pageview');
+            log('track pageview called after 600ms');
+          }, 300);
+        }, 300);
+      });
+    }
+
+    // ─── Test 3: Listener + setTimeout(0) — RECOMMENDED ─────────────────────────
+    function runListenerTest() {
+      log('--- Listener Test (recommended) ---');
+
+      ensureCloseListener(function() {
+        // setTimeout(0) yields the event loop — lets Branch finish internal teardown
+        // without relying on an arbitrary delay
+        setTimeout(function() {
+          branch.setBranchViewData({ data: updatedPayload });
+          log('setBranchViewData called after didCloseJourney + event loop yield');
+          branch.track('pageview');
+          log('track pageview called');
+        }, 0);
+      });
+
+      branch.closeJourney(function(err) {
+        log('closeJourney callback', { err: err || '' });
+      });
+    }
+  </script>
+</body>
+</html>
